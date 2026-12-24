@@ -6,20 +6,35 @@
 
 #include "../glfw_keycodes.h"
 
-// Left thumbstick directions
-#define DIRECTION_EAST 0
-#define DIRECTION_NORTH_EAST 1
-//#define DIRECTION_NORTH 2
-#define DIRECTION_NORTH_WEST 3
-//#define DIRECTION_WEST 4
-#define DIRECTION_SOUTH_WEST 5
-//#define DIRECTION_SOUTH 6
-#define DIRECTION_SOUTH_EAST 7
+#include "ControllerMovement.h"
+
 #define MOUSE_MAX_ACCELERATION 2
 
 CFAbsoluteTime lastFrameTime;
 CGFloat lastXValue; // lastHorizontalValue
 CGFloat lastYValue; // lastVerticalValue
+
+// Accessed on the main thread, where the existing display-link ticks run.
+static __weak GCController *movementController;
+static uint8_t movementMask;
+static id movementResignObserver;
+
+static void setMovementMask(uint8_t next) {
+    static const int keys[] = {GLFW_KEY_W, GLFW_KEY_A, GLFW_KEY_S, GLFW_KEY_D};
+    uint8_t changed = movementMask ^ next;
+    // Release old directions before pressing new ones.
+    for (int i = 0; i < 4; i++) {
+        uint8_t bit = 1 << i;
+        if ((changed & bit) && !(next & bit))
+            CallbackBridge_nativeSendKey(keys[i], 0, 0, 0);
+    }
+    for (int i = 0; i < 4; i++) {
+        uint8_t bit = 1 << i;
+        if ((changed & bit) && (next & bit))
+            CallbackBridge_nativeSendKey(keys[i], 0, 1, 0);
+    }
+    movementMask = next;
+}
 
 @implementation ControllerInput
 
@@ -140,50 +155,21 @@ BOOL leftShiftHeld;
         [self sendKeyEvent:GLFW_GAMEPAD_BUTTON_DPAD_RIGHT pressed:pressed];
     };
 
-    gamepad.leftThumbstick.valueChangedHandler = ^(GCControllerDirectionPad * _Nonnull dpad, float xValue, float yValue) {
-        if (!isGrabbing) {
-            // Update virtual mouse position
-            lastXValue = xValue;
-            lastYValue = yValue;
-            return;
-        }
-
-        static char lastLThumbDirection = -2;
-        char direction = -1;
-        if (xValue != 0 && yValue != 0) {
-            CGFloat degree = atan2f(yValue, xValue) * (180.0 / M_PI);
-            if (degree < 0) {
-                degree += 360;
-            }
-            direction = (int)((degree+22.5)/45.0) % 8;
-        }
-        if (lastLThumbDirection == direction) {
-            return;
-        }
-
-        // Update WASD states
-        CallbackBridge_nativeSendKey(GLFW_KEY_W, 0,
-            direction >= DIRECTION_NORTH_EAST &&
-            direction <= DIRECTION_NORTH_WEST, 0);
-        CallbackBridge_nativeSendKey(GLFW_KEY_A, 0,
-            direction >= DIRECTION_NORTH_WEST &&
-            direction <= DIRECTION_SOUTH_WEST, 0);
-        CallbackBridge_nativeSendKey(GLFW_KEY_S, 0,
-            direction >= DIRECTION_SOUTH_WEST &&
-            direction <= DIRECTION_SOUTH_EAST, 0);
-        CallbackBridge_nativeSendKey(GLFW_KEY_D, 0,
-            direction == DIRECTION_SOUTH_EAST ||
-            direction == DIRECTION_EAST ||
-            direction == DIRECTION_NORTH_EAST, 0);
-
-        lastLThumbDirection = direction;
-    };
-    gamepad.rightThumbstick.valueChangedHandler = ^(GCControllerDirectionPad * _Nonnull dpad, float xValue, float yValue) {
-        if (isGrabbing) {
-            lastXValue = xValue;
-            lastYValue = yValue;
-        }
-    };
+    // Poll axes on each display-link tick rather than caching callbacks.
+    // A release during a menu transition must never leave WASD held.
+    setMovementMask(0);
+    movementController = controller;
+    lastXValue = lastYValue = 0;
+    gamepad.leftThumbstick.valueChangedHandler = nil;
+    gamepad.rightThumbstick.valueChangedHandler = nil;
+    if (!movementResignObserver) {
+        movementResignObserver = [NSNotificationCenter.defaultCenter
+            addObserverForName:UIApplicationWillResignActiveNotification
+            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                setMovementMask(0);
+                lastXValue = lastYValue = 0;
+            }];
+    }
     gamepad.leftThumbstickButton.pressedChangedHandler = ^(GCControllerButtonInput * _Nonnull button, float value, BOOL pressed) {
         [self sendKeyEvent:GLFW_GAMEPAD_BUTTON_LEFT_THUMB pressed:pressed];
     };
@@ -196,6 +182,22 @@ BOOL leftShiftHeld;
  * Send the new mouse position, computing the delta
  */
 + (void)tick {
+    GCController *controller = movementController;
+    GCExtendedGamepad *gamepad = controller.extendedGamepad;
+    BOOL active = gamepad != nil &&
+        UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+    BOOL grabbed = isGrabbing;
+    if (active && grabbed) {
+        setMovementMask(controllerMovementMask(gamepad.leftThumbstick.xAxis.value,
+                                               gamepad.leftThumbstick.yAxis.value,
+                                               movementMask));
+    } else {
+        setMovementMask(0);
+    }
+    GCControllerDirectionPad *cursorStick = grabbed ? gamepad.rightThumbstick : gamepad.leftThumbstick;
+    lastXValue = active ? cursorStick.xAxis.value : 0;
+    lastYValue = active ? cursorStick.yAxis.value : 0;
+
     // There isn't a convenient way to get ns, use ms at this point
     CGFloat frameTime = CACurrentMediaTime();
     // GameController automatically performs deadzone calculations
@@ -218,6 +220,11 @@ BOOL leftShiftHeld;
 }
 
 + (void)unregisterControllerCallbacks:(GCController *)controller {
+    if (movementController == controller) {
+        setMovementMask(0);
+        movementController = nil;
+        lastXValue = lastYValue = 0;
+    }
     GCExtendedGamepad *gamepad = controller.extendedGamepad;
     gamepad.leftShoulder.pressedChangedHandler = nil;
     gamepad.rightShoulder.pressedChangedHandler = nil;
