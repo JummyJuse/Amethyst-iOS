@@ -1,4 +1,4 @@
-name: Controller fix IPA
+name: JummyLauncher IPA
 on:
   push:
     branches: [controller-fix]
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -39,10 +39,10 @@ jobs:
           ldid -Sentitlements.sideload.xml "$APP/AngelAuraAmethyst"
           mkdir -p artifacts/Payload
           mv "$APP" artifacts/Payload/
-          (cd artifacts && zip -qry Amethyst-controller-fix.ipa Payload)
-          unzip -tq artifacts/Amethyst-controller-fix.ipa
+          (cd artifacts && zip -qry JummyLauncher-controller-fix.ipa Payload)
+          unzip -tq artifacts/JummyLauncher-controller-fix.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: Amethyst-controller-fix
-          path: artifacts/Amethyst-controller-fix.ipa
+          name: JummyLauncher-controller-fix
+          path: artifacts/JummyLauncher-controller-fix.ipa
           if-no-files-found: error
