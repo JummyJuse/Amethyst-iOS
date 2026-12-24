@@ -6,8 +6,41 @@ on:
 permissions:
   contents: read
 jobs:
+  runner-check:
+    name: Linux runner and controller logic check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test movement deadzone and directions
+        run: |
+          cat > /tmp/movement-test.c <<'EOF'
+          #include <assert.h>
+          #include <stdio.h>
+          #include "ControllerMovement.h"
+          int main(void) {
+              assert(controllerMovementMask(0,0,0)==0);
+              assert(controllerMovementMask(.10f,0,0)==0);
+              assert(controllerMovementMask(.17f,0,0)==0);
+              assert(controllerMovementMask(.15f,0,MOVE_D)==MOVE_D);
+              assert(controllerMovementMask(.11f,0,MOVE_D)==0);
+              assert(controllerMovementMask(1,0,0)==MOVE_D);
+              assert(controllerMovementMask(0,1,0)==MOVE_W);
+              assert(controllerMovementMask(-1,0,0)==MOVE_A);
+              assert(controllerMovementMask(0,-1,0)==MOVE_S);
+              assert(controllerMovementMask(1,1,0)==(MOVE_W|MOVE_D));
+              assert(controllerMovementMask(-1,1,0)==(MOVE_W|MOVE_A));
+              assert(controllerMovementMask(-1,-1,0)==(MOVE_A|MOVE_S));
+              assert(controllerMovementMask(1,-1,0)==(MOVE_S|MOVE_D));
+              assert(controllerMovementMask(NAN,0,MOVE_W)==0);
+              puts("14 controller movement tests passed");
+              return 0;
+          }
+          EOF
+          cc -std=c99 -Wall -Wextra -Werror -I Natives/input /tmp/movement-test.c -lm -o /tmp/movement-test
+          /tmp/movement-test
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -20,6 +53,7 @@ jobs:
           java-version: '8'
       - name: Install build tools
         run: |
+          echo "Runner allocated: $(uname -m) / $(sw_vers -productVersion)"
           brew install make ldid wget cmake
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
           xcodebuild -version
