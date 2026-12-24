@@ -1,0 +1,41 @@
+workflows:
+  jummylauncher:
+    name: JummyLauncher controller-fix IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+    scripts:
+      - name: Fetch source dependencies
+        script: |
+          set -euo pipefail
+          git submodule update --init --recursive
+      - name: Install build tools and Java 8
+        script: |
+          set -euo pipefail
+          brew install make ldid wget cmake
+          if ! /usr/libexec/java_home -v 1.8 >/dev/null 2>&1; then
+            brew install --cask zulu@8
+          fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Compile JummyLauncher
+        script: |
+          set -euo pipefail
+          export JAVA_HOME="$(/usr/libexec/java_home -v 1.8)"
+          export PATH="$(brew --prefix)/bin:$JAVA_HOME/bin:$PATH"
+          export SLIMMED=1
+          xcodebuild archive -project Amethyst.xcodeproj -scheme AngelAuraAmethyst -configuration Debug -destination 'generic/platform=iOS' -archivePath "$PWD/artifacts/ios.xcarchive" AD_HOC_CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO MAKE_CMAKE_PATH="$(brew --prefix)/bin" BOOTJDK="$JAVA_HOME/bin"
+      - name: Package sideloadable IPA
+        script: |
+          set -euo pipefail
+          APP=artifacts/ios.xcarchive/Products/Applications/AngelAuraAmethyst.app
+          test -f "$APP/AngelAuraAmethyst"
+          test -f "$APP/java_runtimes/java-21-openjdk/release"
+          ldid -Sentitlements.sideload.xml "$APP/AngelAuraAmethyst"
+          mkdir -p artifacts/Payload
+          mv "$APP" artifacts/Payload/
+          (cd artifacts && zip -qry JummyLauncher-controller-fix.ipa Payload)
+          unzip -tq artifacts/JummyLauncher-controller-fix.ipa
+    artifacts:
+      - artifacts/JummyLauncher-controller-fix.ipa
