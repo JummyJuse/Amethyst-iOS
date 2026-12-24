@@ -5,11 +5,19 @@ workflows:
     max_build_duration: 60
     environment:
       xcode: latest
+      vars:
+        CM_RECURSIVE_SUBMODULE_INIT: 'false'
     scripts:
       - name: Fetch source dependencies
         script: |
           set -euo pipefail
-          git submodule update --init --recursive
+          # Fetch top-level dependencies at their original pinned revisions.
+          git submodule update --init --jobs 1
+          # Perfetto is only used when MobileGlues PROFILING is ON.
+          # The pinned iOS CMake build explicitly sets PROFILING OFF.
+          git -C Natives/external/MobileGlues submodule update --init --recursive --jobs 1 --depth 50 -- src/main/cpp/3rdparty/glm src/main/cpp/3rdparty/xxhash src/main/cpp/include/FastSTL
+          git submodule status
+          git -C Natives/external/MobileGlues submodule status
       - name: Install build tools and Java 8
         script: |
           set -euo pipefail
